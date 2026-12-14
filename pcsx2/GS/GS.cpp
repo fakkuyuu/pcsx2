@@ -59,6 +59,63 @@ Pcsx2Config::GSOptions GSConfig;
 
 static GSRendererType GSCurrentRenderer;
 
+// SLPM-62462 opening. Both display circuits read the same movie page
+// with a one-line offset. The game uploads one picture per field pair,
+// but can switch pages one field early. Latch only the scanout address,
+// never the emulated registers. Reset on mode changes or a broken pair.
+static bool s_gradius_jp = false;
+static struct GradiusMovieState
+{
+	int page = -1;
+	bool pair_pending = false;
+} s_gradius_movie;
+
+static void UpdateGradiusDisc()
+{
+	s_gradius_jp = VMManager::GetDiscCRC() == 0xB3F78DFA;
+	s_gradius_movie = {};
+}
+
+static void CheckGradiusMovie(u32 field, GSRegDISPFB& fb0, GSRegDISPFB& fb1, bool& written)
+{
+	const auto& env = g_gs_renderer->m_env;
+	const auto& regs = *g_gs_renderer->m_regs;
+	// The two 640-wide pages and the 256x256 movie texture upload.
+	if (regs.PMODE.U64 != 0x8067 || regs.SMODE2.U64 != 1 ||
+		(fb0.U64 != 0x1400 && fb0.U64 != 0x148c) || fb1.U64 != fb0.U64 + (1ULL << 43) ||
+		regs.DISP[0].DISPLAY.U64 != 0x001bf9ff01832280ULL ||
+		regs.DISP[1].DISPLAY.U64 != 0x001be9ff01832280ULL ||
+		(env.BITBLTBUF.U64 != 0x00042c2000000000ULL && env.BITBLTBUF.U64 != 0x00042dc000000000ULL) ||
+		env.TRXREG.U64 != 0x0000010000000100ULL)
+	{
+		s_gradius_movie = {};
+		return;
+	}
+
+	if (field == 0)
+	{
+		// Count a deferred flip even if the game did not write DISPFB again.
+		// Rewriting the same page, however, is not another movie frame.
+		const int page = static_cast<int>(fb0.FBP);
+		written = (page != s_gradius_movie.page);
+		s_gradius_movie.page = page;
+		s_gradius_movie.pair_pending = true;
+	}
+	else if (s_gradius_movie.pair_pending)
+	{
+		// Both fields scan out the same page, including when the game
+		// rewrites PMODE or DISPFB without changing the page address.
+		fb0.FBP = static_cast<u32>(s_gradius_movie.page);
+		fb1.FBP = static_cast<u32>(s_gradius_movie.page);
+		written = false;
+		s_gradius_movie.pair_pending = false;
+	}
+	else
+	{
+		s_gradius_movie = {};
+	}
+}
+
 GSRendererType GSGetCurrentRenderer()
 {
 	return GSCurrentRenderer;
@@ -222,6 +279,7 @@ static bool OpenGSRenderer(GSRendererType renderer, u8* basemem)
 		g_gs_renderer = std::unique_ptr<GSRenderer>(MULTI_ISA_SELECT(makeGSRendererSW)(GSConfig.SWExtraThreads));
 	}
 
+	UpdateGradiusDisc();
 	g_gs_renderer->SetRegsMem(basemem);
 	g_gs_renderer->ResetPCRTC();
 	g_gs_renderer->UpdateRenderFixes();
@@ -381,6 +439,7 @@ void GSclose()
 
 void GSreset(bool hardware_reset)
 {
+	s_gradius_movie = {};
 	g_gs_renderer->Reset(hardware_reset);
 
 	// Restart video capture if it's been started.
@@ -439,14 +498,19 @@ void GSgifTransfer3(u8* mem, u32 size)
 
 void GSvsync(u32 field, bool registers_written)
 {
+	GSRegDISPFB fb0 = g_gs_renderer->m_regs->DISP[0].DISPFB;
+	GSRegDISPFB fb1 = g_gs_renderer->m_regs->DISP[1].DISPFB;
+	if (s_gradius_jp)
+		CheckGradiusMovie(field, fb0, fb1, registers_written);
+
 	// Update this here because we need to check if the pending draw affects the current frame, so our regs need to be updated.
 	g_gs_renderer->PCRTCDisplays.SetVideoMode(g_gs_renderer->GetVideoMode());
 	g_gs_renderer->PCRTCDisplays.EnableDisplays(g_gs_renderer->m_regs->PMODE, g_gs_renderer->m_regs->SMODE2, g_gs_renderer->isReallyInterlaced());
-	g_gs_renderer->PCRTCDisplays.SetRects(0, g_gs_renderer->m_regs->DISP[0].DISPLAY, g_gs_renderer->m_regs->DISP[0].DISPFB);
-	g_gs_renderer->PCRTCDisplays.SetRects(1, g_gs_renderer->m_regs->DISP[1].DISPLAY, g_gs_renderer->m_regs->DISP[1].DISPFB);
+	g_gs_renderer->PCRTCDisplays.SetRects(0, g_gs_renderer->m_regs->DISP[0].DISPLAY, fb0);
+	g_gs_renderer->PCRTCDisplays.SetRects(1, g_gs_renderer->m_regs->DISP[1].DISPLAY, fb1);
 	g_gs_renderer->PCRTCDisplays.CheckSameSource();
 	g_gs_renderer->PCRTCDisplays.CalculateDisplayOffset(g_gs_renderer->m_scanmask_used);
-	g_gs_renderer->PCRTCDisplays.CalculateFramebufferOffset(g_gs_renderer->m_scanmask_used, g_gs_renderer->m_regs->DISP[0].DISPFB, g_gs_renderer->m_regs->DISP[1].DISPFB);
+	g_gs_renderer->PCRTCDisplays.CalculateFramebufferOffset(g_gs_renderer->m_scanmask_used, fb0, fb1);
 
 	// Do not move the flush into the VSync() method. It's here because EE transfers
 	// get cleared in HW VSync, and may be needed for a buffered draw (FFX FMVs).
@@ -466,6 +530,7 @@ int GSfreeze(FreezeAction mode, freezeData* data)
 	}
 	else // if (mode == FreezeAction::Load)
 	{
+		s_gradius_movie = {};
 		// Since Defrost doesn't do a hardware reset (since it would be clearing
 		// local memory just before it's overwritten), we have to manually wipe
 		// out the current textures.
@@ -556,6 +621,7 @@ void GSThrottlePresentation()
 
 void GSGameChanged()
 {
+	UpdateGradiusDisc();
 	if (GSIsHardwareRenderer())
 		GSTextureReplacements::GameChanged();
 
