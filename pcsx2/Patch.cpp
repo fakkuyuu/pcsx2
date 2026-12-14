@@ -18,6 +18,7 @@
 #include "Memory.h"
 #include "Patch.h"
 #include "R5900.h"
+#include "VMManager.h"
 
 #include "IconsFontAwesome.h"
 #include "fmt/format.h"
@@ -1105,6 +1106,29 @@ void Patch::ApplyBootPatches()
 	ApplyPatches(s_active_patches, PPT_ONCE_ON_LOAD, ee, iop);
 	ApplyPatches(s_active_patches, PPT_COMBINED_0_1, ee, iop);
 	ApplyPatches(s_active_patches, PPT_ON_LOAD_OR_WHEN_ENABLED, ee, iop);
+
+	// Gradius V (Japan): the opening can upload a picture with the right-hand
+	// columns still from the previous frame. Use the tested sync workaround
+	// once at ELF entry, before VMManager clears the compiled code cache.
+	if (s_patches_crc == 0xB3F78DFA && VMManager::GetDiscSerial() == "SLPM-62462" &&
+		!Achievements::IsHardcoreModeActive())
+	{
+		constexpr u32 address = 0x003CFD40;
+		// The EE is little endian. Check both original instructions before
+		// replacing them with jr ra and a nop in its delay slot.
+		constexpr u64 original = 0x3C03004C27BDFFC0ULL;
+		constexpr u64 replacement = 0x0000000003E00008ULL;
+		const u64 current = ee.Read64(address);
+		if (current == original && ee.Write64(address, replacement))
+		{
+			Host::AddKeyedOSDMessage("GradiusVFMV", "Gradius V - FMV R4", 3.0f);
+		}
+		else if (current != replacement)
+		{
+			Console.Warning("Gradius V: FMV R4 skipped, unexpected instructions or write failure.");
+			Host::AddKeyedOSDMessage("GradiusVFMV", "Gradius V - FMV R4 skipped", Host::OSD_INFO_DURATION);
+		}
+	}
 }
 
 void Patch::ApplyVsyncPatches()
