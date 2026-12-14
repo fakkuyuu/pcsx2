@@ -242,6 +242,39 @@ __fi void cpuClearInt( uint i )
 	cpuRegs.dmastall &= ~(1 << i);
 }
 
+// A long EE block can span several FIFO transfers. During CSC the EE may
+// already be reading the output, so adding the block's scheduling delay
+// to every transfer lets the reader overtake the IPU.
+static void RunIPUEvent(u8 n, void (*callback)())
+{
+	const u64 due = cpuRegs.sCycle[n] + cpuRegs.eCycle[n];
+	if (ipu_cmd.CMD != SCE_IPU_CSC || !ipuRegs.ctrl.BUSY || CHECK_INSTANTDMAHACK ||
+		CHECK_EETIMINGHACK || cpuRegs.cycle - due > eeWaitCycles)
+	{
+		// Don't replay a backlog after DMA was suspended.
+		callback();
+		return;
+	}
+
+	// The current event has already been cleared. Only its newly scheduled
+	// successors inherit the deadline, never an independent pending transfer.
+	const u32 pending = cpuRegs.interrupt;
+	callback();
+	const u32 added = cpuRegs.interrupt & ~pending;
+	for (const EE_EventType next : {DMAC_FROM_IPU, DMAC_TO_IPU, IPU_PROCESS})
+	{
+		if (!(added & (1u << next)))
+			continue;
+
+		cpuRegs.sCycle[next] = due;
+		if (cpuTestCycle(due, cpuRegs.eCycle[next]))
+			eeRunInterruptScan = INT_REQ_LOOP;
+		else
+			cpuSetNextEvent(due, cpuRegs.eCycle[next]);
+	}
+}
+
+template <bool IsIPU = false>
 static __fi void TESTINT( u8 n, void (*callback)() )
 {
 	if( !(cpuRegs.interrupt & (1 << n)) ) return;
@@ -249,7 +282,10 @@ static __fi void TESTINT( u8 n, void (*callback)() )
 	if(CHECK_INSTANTDMAHACK || cpuTestCycle( cpuRegs.sCycle[n], cpuRegs.eCycle[n] ) )
 	{
 		cpuClearInt( n );
-		callback();
+		if constexpr (IsIPU)
+			RunIPUEvent(n, callback);
+		else
+			callback();
 	}
 	else
 		cpuSetNextEvent( cpuRegs.sCycle[n], cpuRegs.eCycle[n] );
@@ -287,9 +323,9 @@ static __fi bool _cpuTestInterrupts()
 		{
 			TESTINT(DMAC_VIF0, vif0Interrupt);
 
-			TESTINT(DMAC_FROM_IPU, ipu0Interrupt);
-			TESTINT(DMAC_TO_IPU, ipu1Interrupt);
-			TESTINT(IPU_PROCESS, ipuCMDProcess);
+			TESTINT<true>(DMAC_FROM_IPU, ipu0Interrupt);
+			TESTINT<true>(DMAC_TO_IPU, ipu1Interrupt);
+			TESTINT<true>(IPU_PROCESS, ipuCMDProcess);
 
 			TESTINT(DMAC_FROM_SPR, SPRFROMinterrupt);
 			TESTINT(DMAC_TO_SPR, SPRTOinterrupt);
