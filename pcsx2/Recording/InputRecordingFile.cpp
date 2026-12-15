@@ -110,9 +110,9 @@ bool InputRecordingFile::openNew(const std::string& path, bool fromSavestate)
 	return true;
 }
 
-bool InputRecordingFile::openExisting(const std::string& path)
+bool InputRecordingFile::openExisting(const std::string& path, bool read_only)
 {
-	if ((m_recordingFile = FileSystem::OpenCFile(path.data(), "rb+")) == nullptr)
+	if ((m_recordingFile = FileSystem::OpenCFile(path.data(), read_only ? "rb" : "rb+")) == nullptr)
 	{
 		InputRec::consoleLog(fmt::format("Input recording file opening failed. Error - {}", strerror(errno)));
 		return false;
@@ -141,12 +141,10 @@ std::optional<PadData> InputRecordingFile::readPadData(const uint frame, const u
 
 	// TODO - slot unused, use it in the new format
 	const size_t seek = getRecordingBlockSeekPoint(frame) + s_controllerInputBytes * port;
-	if (fseek(m_recordingFile, seek, SEEK_SET) != 0 || fread(&data, 1, 18, m_recordingFile) != 1)
-	{
-		return PadData(port, slot, data);
-	}
+	if (fseek(m_recordingFile, seek, SEEK_SET) != 0 || fread(data.data(), 1, data.size(), m_recordingFile) != data.size())
+		return std::nullopt;
 
-	return std::nullopt;
+	return PadData(port, slot, data);
 }
 
 void InputRecordingFile::setTotalFrames(u32 frame)

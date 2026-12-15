@@ -19,7 +19,9 @@ public:
 	};
 
 	bool create(const std::string& filename, const bool fromSaveState, const std::string& authorName);
-	bool play(const std::string& path);
+	bool play(const std::string& path, bool loop = false);
+	bool isLoopPlayback() const { return m_loop_playback; }
+	void processPendingLoop();
 	void stop();
 
 	static void InformGSThread();
@@ -52,6 +54,9 @@ private:
 
 	bool m_initial_load_complete = false;
 	bool m_is_active = false;
+	bool m_loop_playback = false;
+	bool m_loop_pending = false;
+	bool m_resume_after_loop = false;
 	bool m_watching_for_rerecords = false;
 
 	// A consistent way to run actions at the end of the each frame (ie. stop the recording)

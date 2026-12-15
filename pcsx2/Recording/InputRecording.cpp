@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include <algorithm>
+
 #include "Counters.h"
 #include "MTGS.h"
 #include "SaveState.h"
@@ -78,10 +80,16 @@ bool InputRecording::create(const std::string& fileName, const bool fromSaveStat
 	return true;
 }
 
-bool InputRecording::play(const std::string& filename)
+bool InputRecording::play(const std::string& filename, bool loop)
 {
-	if (!m_file.openExisting(filename))
+	if (!m_file.openExisting(filename, loop))
 	{
+		return false;
+	}
+
+	if (loop && m_file.getTotalFrames() == 0)
+	{
+		m_file.close();
 		return false;
 	}
 
@@ -117,7 +125,8 @@ bool InputRecording::play(const std::string& filename)
 		// TODO - should this be an explicit [full] boot instead of a reset?
 		VMManager::Reset();
 	}
-	m_controls.setReplayMode();
+	m_loop_playback = loop;
+	m_controls.setReplayMode(false);
 	initializeState();
 	InputRec::log(TRANSLATE_STR("InputRecording", "Replaying input recording"), Host::OSD_INFO_DURATION);
 	m_file.logRecordingMetadata();
@@ -137,6 +146,8 @@ void InputRecording::closeActiveFile()
 	if (m_file.close())
 	{
 		m_is_active = false;
+		m_loop_playback = false;
+		m_loop_pending = false;
 		Pad::ResetAllControllerInputs();
 		InputRec::log(TRANSLATE_STR("InputRecording", "Input recording stopped"), Host::OSD_ERROR_DURATION);
 		MTGS::PresentCurrentFrame();
@@ -149,7 +160,7 @@ void InputRecording::closeActiveFile()
 
 void InputRecording::stop()
 {
-	if (VMManager::GetState() == VMState::Paused)
+	if (VMManager::GetState() != VMState::Running)
 	{
 		closeActiveFile();
 	}
@@ -164,6 +175,9 @@ void InputRecording::stop()
 
 void InputRecording::handleControllerDataUpdate()
 {
+	if (m_loop_pending)
+		return;
+
 	// TODO - multi-tap support with new file format, for now just controller 0 and 1
 	for (int i = 0; i < 2; i++)
 	{
@@ -181,6 +195,12 @@ void InputRecording::handleControllerDataUpdate()
 				if (modifiedFrameData)
 				{
 					frameData = modifiedFrameData.value();
+				}
+				else if (m_loop_playback)
+				{
+					VMManager::SetPaused(true);
+					InputRec::log(TRANSLATE_STR("InputRecording", "Cannot read recorded input. Playback paused."), Host::OSD_ERROR_DURATION);
+					return;
 				}
 			}
 		}
@@ -240,6 +260,19 @@ void InputRecording::incFrameCounter()
 	if (m_controls.isReplaying())
 	{
 		InformGSThread();
+		// Input is written after incrementing, so the last valid pad sample is totalFrames.
+		if (m_loop_playback)
+		{
+			if (m_frame_counter > m_file.getTotalFrames())
+			{
+				m_resume_after_loop = VMManager::GetState() == VMState::Running;
+				m_loop_pending = true;
+				if (m_resume_after_loop)
+					VMManager::SetPaused(true);
+			}
+			return;
+		}
+
 		// If we've reached the end of the recording while replaying, pause
 		if (m_frame_counter == m_file.getTotalFrames())
 		{
@@ -278,10 +311,43 @@ bool InputRecording::isActive() const
 	return m_is_active;
 }
 
+void InputRecording::processPendingLoop()
+{
+	if (!m_loop_pending)
+		return;
+
+	m_loop_pending = false;
+	if (!m_is_active || VMManager::GetState() != VMState::Paused)
+		return;
+
+	// Use the initial-load path. A normal rerecord would truncate the movie.
+	m_initial_load_complete = false;
+	Pad::ResetAllControllerInputs();
+	if (isTypeSavestate())
+	{
+		const std::string path = fmt::format("{}_SaveState.p2s", m_file.getFilename());
+		if (!FileSystem::FileExists(path.c_str()) || !VMManager::LoadState(path.c_str()))
+		{
+			InputRec::log(TRANSLATE_STR("InputRecording", "Cannot reload the starting state. Playback paused."), Host::OSD_ERROR_DURATION);
+			return;
+		}
+	}
+	else
+	{
+		VMManager::Reset();
+		if (!m_initial_load_complete)
+			return;
+	}
+
+	initializeState();
+	if (m_resume_after_loop)
+		VMManager::SetPaused(false);
+}
+
 void InputRecording::handleExceededFrameCounter()
 {
 	// if we go past the end, switch to recording mode so nothing is lost
-	if (m_frame_counter >= m_file.getTotalFrames() && m_controls.isReplaying())
+	if (!m_loop_playback && m_frame_counter >= m_file.getTotalFrames() && m_controls.isReplaying())
 	{
 		m_controls.setRecordMode(false);
 	}
@@ -340,6 +406,13 @@ u32 InputRecording::getStartingFrame()
 
 void InputRecording::adjustFrameCounterOnReRecord(u32 newFrameCounter)
 {
+	if (m_loop_playback)
+	{
+		const u32 offset = (newFrameCounter > m_starting_frame) ? newFrameCounter - m_starting_frame : 0;
+		m_frame_counter = std::min(offset, m_file.getTotalFrames());
+		return;
+	}
+
 	if (newFrameCounter > m_starting_frame + m_file.getTotalFrames())
 	{
 		InputRec::consoleLog("Warning, you've loaded PCSX2 emulation to a point after the end of the original recording. This should be avoided.");

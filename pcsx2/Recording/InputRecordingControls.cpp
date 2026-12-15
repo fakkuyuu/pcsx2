@@ -15,6 +15,9 @@
 
 void InputRecordingControls::toggleRecordMode()
 {
+	if (g_InputRecording.isLoopPlayback())
+		return;
+
 	if (isReplaying())
 	{
 		setRecordMode();

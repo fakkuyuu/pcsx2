@@ -630,6 +630,7 @@ void MainWindow::connectSignals()
 	connect(m_ui.actionInputRecNew, &QAction::triggered, this, &MainWindow::onInputRecNewActionTriggered);
 	connect(m_ui.actionInputRecPlay, &QAction::triggered, this, &MainWindow::onInputRecPlayActionTriggered);
 	connect(m_ui.actionInputRecStop, &QAction::triggered, this, &MainWindow::onInputRecStopActionTriggered);
+	SettingWidgetBinder::BindWidgetToBoolSetting(nullptr, m_ui.actionInputRecLoop, "InputRecording", "LoopPlayback", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(nullptr, m_ui.actionInputRecConsoleLogs, "Logging", "EnableInputRecordingLogs", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(nullptr, m_ui.actionInputRecControllerLogs, "Logging", "EnableControllerLogs", false);
 	connect(m_ui.actionInputRecOpenViewer, &QAction::triggered, this, &MainWindow::onInputRecOpenViewer);
@@ -2509,9 +2510,13 @@ void MainWindow::onInputRecPlayActionTriggered()
 			Host::RunOnCPUThread([]() { g_InputRecording.stop(); });
 			m_ui.actionInputRecStop->setEnabled(false);
 		}
-		Host::RunOnCPUThread([filename = QDir::toNativeSeparators(fileNames.first()).toStdString()]() {
-			if (g_InputRecording.play(filename))
+		const bool loop = m_ui.actionInputRecLoop->isChecked();
+		Host::RunOnCPUThread([filename = QDir::toNativeSeparators(fileNames.first()).toStdString(), loop, wasPaused]() {
+			if (g_InputRecording.play(filename, loop))
 			{
+				if (loop && !wasPaused)
+					VMManager::SetPaused(false);
+
 				QtHost::RunOnUIThread([]() {
 					g_main_window->m_ui.actionInputRecNew->setEnabled(false);
 					g_main_window->m_ui.actionInputRecStop->setEnabled(true);

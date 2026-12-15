@@ -2805,6 +2805,9 @@ void VMManager::Execute()
 
 	// Execute until we're asked to stop.
 	Cpu->Execute();
+
+	// Loading a state or resetting from the vsync handler would invalidate the running CPU block.
+	g_InputRecording.processPendingLoop();
 }
 
 void VMManager::IdlePollUpdate()

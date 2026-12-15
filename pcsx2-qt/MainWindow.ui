@@ -198,6 +198,7 @@
      <addaction name="actionInputRecNew"/>
      <addaction name="actionInputRecPlay"/>
      <addaction name="actionInputRecStop"/>
+     <addaction name="actionInputRecLoop"/>
      <addaction name="separator"/>
      <addaction name="actionInputRecOpenViewer"/>
      <addaction name="separator"/>
@@ -989,6 +990,17 @@
    </property>
    <property name="text">
     <string extracomment="This section refers to the Input Recording submenu.">&amp;Play</string>
+   </property>
+  </action>
+  <action name="actionInputRecLoop">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Loop Playback</string>
+   </property>
+   <property name="toolTip">
+    <string>Open the next recording read-only and repeat it until Stop is selected.</string>
    </property>
   </action>
   <action name="actionInputRecStop">
