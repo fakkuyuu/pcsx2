@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "FrameTiming.h"
 #include "GS/GSState.h"
 #include <memory>
 #include <string>
@@ -14,6 +15,7 @@ private:
 	bool BeginPresentFrame(bool frame_skip);
 	void EndPresentFrame();
 
+	FrameTiming::ID m_image_id;
 	u64 m_shader_time_start = 0;
 	bool m_background_blurred = false;
 

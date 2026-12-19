@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "FrameTiming.h"
 #include "GS/Renderers/Common/GSDevice.h"
 #include "GS/GSVector.h"
 #include "GS/Renderers/Vulkan/GSTextureVK.h"
@@ -148,7 +149,7 @@ private:
 	bool EnableDebugUtils();
 	void DisableDebugUtils();
 
-	void SubmitCommandBuffer(VKSwapChain* present_swap_chain);
+	void SubmitCommandBuffer(VKSwapChain* present_swap_chain, FrameTiming::Ticket timing = {});
 	void MoveToNextCommandBuffer();
 
 	enum class WaitType

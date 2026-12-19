@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include "FrameTiming.h"
 #include "GS.h"
 #include "GS/GSGL.h"
 #include "GSDevice11.h"
@@ -916,7 +917,10 @@ bool GSDevice11::CreateSwapChain()
 
 	// Render a frame as soon as possible to clear out whatever was previously being displayed.
 	m_ctx->ClearRenderTargetView(m_swap_chain_rtv.get(), s_present_clear_color.data());
-	m_swap_chain->Present(0, m_using_allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	const auto timing = FrameTiming::Maintenance(FrameTiming::API::DX11);
+	const auto before = FrameTiming::Before(timing);
+	const HRESULT clear_result = m_swap_chain->Present(0, m_using_allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	FrameTiming::After(timing, before, clear_result);
 	return true;
 }
 
@@ -1074,7 +1078,11 @@ bool GSDevice11::SupportsExclusiveFullscreen() const
 GSDevice::PresentResult GSDevice11::BeginPresent(bool frame_skip)
 {
 	if (frame_skip || !m_swap_chain)
+	{
+		if (!frame_skip)
+			FrameTiming::SetSkip(FrameTiming::Reason::NoSurface);
 		return PresentResult::FrameSkipped;
+	}
 
 	// Check if we lost exclusive fullscreen. If so, notify the host, so it can switch to windowed mode.
 	// This might get called repeatedly if it takes a while to switch back, that's the host's problem.
@@ -1082,6 +1090,7 @@ GSDevice::PresentResult GSDevice11::BeginPresent(bool frame_skip)
 	if (m_is_exclusive_fullscreen &&
 		(FAILED(m_swap_chain->GetFullscreenState(&is_fullscreen, nullptr)) || !is_fullscreen))
 	{
+		FrameTiming::SetSkip(FrameTiming::Reason::FullscreenLost);
 		Host::RunOnCPUThread([]() { Host::SetFullscreen(false); });
 		return PresentResult::FrameSkipped;
 	}
@@ -1158,7 +1167,10 @@ void GSDevice11::EndPresent()
 
 	const UINT sync_interval = static_cast<UINT>(m_vsync_mode == GSVSyncMode::FIFO);
 	const UINT flags = (m_vsync_mode == GSVSyncMode::Disabled && m_using_allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-	m_swap_chain->Present(sync_interval, flags);
+	const auto timing = FrameTiming::Current();
+	const auto before = FrameTiming::Before(timing);
+	const HRESULT result = m_swap_chain->Present(sync_interval, flags);
+	FrameTiming::After(timing, before, result);
 
 	if (m_gpu_timing_enabled)
 		KickTimestampQuery();

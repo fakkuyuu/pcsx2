@@ -1057,6 +1057,11 @@ void ImGuiManager::RenderOSD()
 
 		DrawOSDMessages(current_time);
 	}
+	else if (VMManager::HasValidVM())
+	{
+		// Keep identifying redraws while the pause menu covers the game.
+		DrawFrameIDs();
+	}
 
 	// Cursors are always last.
 	DrawSoftwareCursors();

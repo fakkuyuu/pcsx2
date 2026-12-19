@@ -72,6 +72,8 @@ OSDSettingsWidget::OSDSettingsWidget(SettingsWindow* settings_dialog, QWidget* p
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showPatches, "EmuCore/GS", "OsdshowPatches", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showInputs, "EmuCore/GS", "OsdShowInputs", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showVideoCapture, "EmuCore/GS", "OsdShowVideoCapture", true);
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showFrameIDs, "EmuCore/GS", "OsdShowFrameIDs", false);
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.logFrameTiming, "EmuCore/GS", "LogFrameTiming", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showInputRec, "EmuCore/GS", "OsdShowInputRec", true);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showTextureReplacements, "EmuCore/GS", "OsdShowTextureReplacements", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.warnAboutUnsafeSettings, "EmuCore", "WarnAboutUnsafeSettings", true);
@@ -156,6 +158,12 @@ OSDSettingsWidget::OSDSettingsWidget(SettingsWindow* settings_dialog, QWidget* p
 
 	dialog()->registerWidgetHelp(m_ui.showVideoCapture, tr("Show Video Capture Status"), tr("Checked"),
 		tr("Shows the status of the currently active video capture in the top-right corner of the display."));
+
+	dialog()->registerWidgetHelp(m_ui.showFrameIDs, tr("Show Frame IDs"), tr("Unchecked"),
+		tr("Draws the emulated VSync number and the presentation attempt on the game image (Direct3D 11 and Vulkan)."));
+
+	dialog()->registerWidgetHelp(m_ui.logFrameTiming, tr("Log Frame Timing to CSV"), tr("Unchecked"),
+		tr("Writes frame events to a new CSV in the logs folder. Works independently of the on-screen IDs."));
 
 	dialog()->registerWidgetHelp(m_ui.showInputRec, tr("Show Input Recording Status"), tr("Checked"),
 		tr("Shows the status of the currently active input recording in the top-right corner of the display."));
@@ -281,6 +289,7 @@ void OSDSettingsWidget::setAllCheckboxes(bool checked)
 		m_ui.showSettings,
 		m_ui.showPatches,
 		m_ui.showInputs,
+		m_ui.showFrameIDs,
 		m_ui.showTextureReplacements};
 
 	for (QCheckBox* checkbox : checkboxes)

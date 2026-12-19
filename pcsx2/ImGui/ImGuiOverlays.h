@@ -10,6 +10,7 @@ struct ImVec2;
 
 namespace ImGuiManager
 {
+	float DrawFrameIDs();
 	void RenderOverlays();
 }
 

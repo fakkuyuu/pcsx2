@@ -745,6 +745,8 @@ Pcsx2Config::GSOptions::GSOptions()
 	OsdShowInputs = false;
 	OsdShowVideoCapture = true;
 	OsdShowInputRec = true;
+	OsdShowFrameIDs = false;
+	LogFrameTiming = false;
 	OsdShowTextureReplacements = false;
 
 	HWDownloadMode = GSHardwareDownloadMode::Enabled;
@@ -990,6 +992,8 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapBitBool(OsdShowHardwareInfo);
 	SettingsWrapBitBool(OsdShowVideoCapture);
 	SettingsWrapBitBool(OsdShowInputRec);
+	SettingsWrapBitBool(OsdShowFrameIDs);
+	SettingsWrapBitBool(LogFrameTiming);
 	SettingsWrapBitBool(OsdShowTextureReplacements);
 	SettingsWrapBitBool(OsdBoldText);
 

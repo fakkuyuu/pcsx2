@@ -843,7 +843,9 @@ struct Pcsx2Config
 					EnableAudioCapture : 1,
 					EnableAudioCaptureParameters : 1,
 					OrganizeSnapshotsByGame : 1,
-					OrganizeVideoCaptureByGame : 1;
+					OrganizeVideoCaptureByGame : 1,
+					OsdShowFrameIDs : 1,
+					LogFrameTiming : 1;
 			};
 		};
 

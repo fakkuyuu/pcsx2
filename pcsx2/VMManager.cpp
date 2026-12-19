@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include "FrameTiming.h"
 #include "Achievements.h"
 #include "BuildVersion.h"
 #include "CDVD/CDVD.h"
@@ -278,6 +279,8 @@ void VMManager::SetState(VMState state)
 	if (state != VMState::Stopping && (state == VMState::Paused || old_state == VMState::Paused))
 	{
 		const bool paused = (state == VMState::Paused);
+		if (state != old_state)
+			FrameTiming::Mark(paused ? FrameTiming::Event::Pause : FrameTiming::Event::Resume);
 		if (paused)
 		{
 			if (THREAD_VU1)
@@ -1361,6 +1364,16 @@ void VMManager::InitializeAsync(
 	done_callback(result, error);
 }
 
+static void ConfigureFrameTiming()
+{
+	const bool enabled = EmuConfig.GS.LogFrameTiming;
+	const std::string path = FrameTiming::Configure(enabled, EmuFolders::Logs);
+	if (!path.empty())
+		Console.WriteLn("FrameTiming CSV: %s", path.c_str());
+	else if (enabled)
+		Console.Error("FrameTiming: cannot open CSV in %s", EmuFolders::Logs.c_str());
+}
+
 VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* error)
 {
 	const Common::Timer init_timer;
@@ -1668,6 +1681,8 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 
 	Console.WriteLn("VM subsystems initialized in %.2f ms", init_timer.GetTimeMilliseconds());
 	s_state.store(VMState::Paused, std::memory_order_release);
+	FrameTiming::StartVM();
+	ConfigureFrameTiming();
 	Host::OnVMStarted();
 	FullscreenUI::OnVMStarted();
 	UpdateInhibitScreensaver(EmuConfig.InhibitScreensaver);
@@ -1768,6 +1783,7 @@ void VMManager::Shutdown(bool save_resume_state)
 		MTGS::WaitForClose();
 	}
 
+	FrameTiming::StopVM();
 	DEV9shutdown();
 
 	if (GSDumpReplayer::IsReplayingDump())
@@ -1830,6 +1846,7 @@ void VMManager::Reset()
 	vu1Thread.Reset();
 	MTGS::WaitGS();
 
+	FrameTiming::Mark(FrameTiming::Event::Reset);
 	const bool elf_was_changed = (s_current_crc != 0);
 	ClearELFInfo();
 	if (elf_was_changed)
@@ -1944,10 +1961,15 @@ bool VMManager::DoLoadState(const char* filename, Error* error)
 		return false;
 	}
 	GSCapture::FlushAudioOnly();
+	FrameTiming::Mark(FrameTiming::Event::LoadBegin);
 	Host::OnSaveStateLoading(filename);
 
 	if (!SaveState_UnzipFromDisk(filename, error))
+	{
+		FrameTiming::Mark(FrameTiming::Event::LoadFailed);
 		return false;
+	}
+	FrameTiming::Mark(FrameTiming::Event::LoadDone);
 
 	Host::OnSaveStateLoaded(filename, true);
 	if (g_InputRecording.isActive())
@@ -2955,6 +2977,9 @@ void VMManager::Internal::EntryPointCompilingOnCPUThread()
 
 void VMManager::Internal::VSyncOnCPUThread()
 {
+	// Before throttling. AdvancedFrameDisplay posts this same V at VSyncEnd.
+	FrameTiming::VSync(!g_InputRecording.isActive() ? FrameTiming::Mode::Normal :
+		(g_InputRecording.getControls().isReplaying() ? FrameTiming::Mode::Replay : FrameTiming::Mode::Recording));
 	Pad::UpdateMacroButtons();
 
 	Patch::ApplyVsyncPatches();
@@ -3163,6 +3188,8 @@ void VMManager::CheckForConfigChanges(const Pcsx2Config& old_config)
 {
 	if (HasValidVM())
 	{
+		if (EmuConfig.GS.LogFrameTiming != old_config.GS.LogFrameTiming)
+			ConfigureFrameTiming();
 		CheckForCPUConfigChanges(old_config);
 		CheckForEmulationSpeedConfigChanges(old_config);
 		CheckForPatchConfigChanges(old_config);

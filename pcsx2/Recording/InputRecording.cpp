@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include "FrameTiming.h"
 #include <algorithm>
 
 #include "Counters.h"
@@ -320,6 +321,7 @@ void InputRecording::processPendingLoop()
 	if (!m_is_active || VMManager::GetState() != VMState::Paused)
 		return;
 
+	FrameTiming::Mark(FrameTiming::Event::Loop);
 	// Use the initial-load path. A normal rerecord would truncate the movie.
 	m_initial_load_complete = false;
 	Pad::ResetAllControllerInputs();

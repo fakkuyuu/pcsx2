@@ -65,7 +65,10 @@ void GSRenderer::Reset(bool hardware_reset)
 {
 	// Clear the current display texture.
 	if (hardware_reset)
+	{
+		m_image_id = {};
 		g_gs_device->ClearCurrent();
+	}
 
 	GSState::Reset(hardware_reset);
 }
@@ -523,6 +526,9 @@ void GSJoinSnapshotThreads()
 bool GSRenderer::BeginPresentFrame(bool frame_skip)
 {
 	Host::BeginPresentFrame();
+	const RenderAPI api = g_gs_device->GetRenderAPI();
+	FrameTiming::SetAPI(api == RenderAPI::D3D11 ? FrameTiming::API::DX11 :
+		(api == RenderAPI::Vulkan ? FrameTiming::API::Vulkan : FrameTiming::API::Other));
 
 	if (GSDumpReplayer::IsReplayingDump())
 		GSDumpReplayer::UpdateGSStats();
@@ -532,14 +538,17 @@ bool GSRenderer::BeginPresentFrame(bool frame_skip)
 	{
 		// If we're skipping a frame, we need to reset imgui's state, since
 		// we won't be calling EndPresentFrame().
+		FrameTiming::Skip(FrameTiming::Reason::BackendSkip);
 		ImGuiManager::SkipFrame();
 		return false;
 	}
 	else if (res == GSDevice::PresentResult::OK)
 	{
-		// All good!
+		FrameTiming::Prepare();
 		return true;
 	}
+
+	FrameTiming::Skip(FrameTiming::Reason::DeviceLost);
 
 	// If we're constantly crashing on something in particular, we don't want to end up in an
 	// endless reset loop.. that'd probably end up leaking memory and/or crashing us for other
@@ -575,6 +584,7 @@ void GSRenderer::EndPresentFrame()
 	FullscreenUI::Render();
 	ImGuiManager::RenderOSD();
 	g_gs_device->EndPresent();
+	FrameTiming::Finish();
 	ImGuiManager::NewFrame();
 }
 
@@ -632,6 +642,10 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 	}
 
 	const bool blank_frame = !Merge(field);
+	const FrameTiming::ID source = FrameTiming::Image(blank_frame, idle_frame, fb_sprite_frame);
+	// Merge may leave the old texture untouched on a blank field.
+	if (!blank_frame)
+		m_image_id = source;
 
 	m_last_draw_n = s_n;
 	m_last_transfer_n = s_transfer_n;
@@ -640,6 +654,7 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 	// Skip presentation when running uncapped while vsync is on.
 	if (skip_frame || g_gs_device->ShouldSkipPresentingFrame())
 	{
+		FrameTiming::SetSkip(skip_frame ? FrameTiming::Reason::Duplicate : FrameTiming::Reason::Throttle);
 		if (BeginPresentFrame(true))
 			EndPresentFrame();
 
@@ -990,6 +1005,7 @@ bool GSRenderer::IsSavingMetrics()
 void GSRenderer::PresentCurrentFrame()
 {
 	GSTexture* current = g_gs_device->GetCurrent();
+	FrameTiming::BeginRedraw(current ? m_image_id : FrameTiming::ID{}, !current);
 	GSVector4 src_uv, draw_rect;
 	if (current)
 	{

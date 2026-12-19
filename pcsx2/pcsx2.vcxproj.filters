@@ -1313,6 +1313,9 @@
     <ClCompile Include="ps2\BiosTools.cpp">
       <Filter>Misc</Filter>
     </ClCompile>
+    <ClCompile Include="FrameTiming.cpp">
+      <Filter>Tools</Filter>
+    </ClCompile>
     <ClCompile Include="PerformanceMetrics.cpp">
       <Filter>Tools</Filter>
     </ClCompile>
@@ -2026,6 +2029,9 @@
     </ClInclude>
     <ClInclude Include="GS\Renderers\DX11\D3D.h">
       <Filter>System\Ps2\GS\Renderers\Direct3D11</Filter>
+    </ClInclude>
+    <ClInclude Include="FrameTiming.h">
+      <Filter>System\Include</Filter>
     </ClInclude>
     <ClInclude Include="PerformanceMetrics.h">
       <Filter>System\Include</Filter>

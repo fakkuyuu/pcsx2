@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include "FrameTiming.h"
 #include "BuildVersion.h"
 #include "Config.h"
 #include "Counters.h"
@@ -43,6 +44,8 @@
 
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <tuple>
@@ -176,6 +179,7 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 	ImDrawList* dl = ImGui::GetBackgroundDrawList();
 	ImVec2 text_size;
 
+	const float reserved = position_y;
 	// Adjust initial Y position based on vertical alignment
 	switch (GSConfig.OsdPerformancePos)
 	{
@@ -200,6 +204,9 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 			// Top alignment keeps the passed position_y
 			break;
 	}
+
+	if (FrameTiming::Current().flags & FrameTiming::Label)
+		position_y = std::max(position_y, reserved);
 
 #define DRAW_LINE(font, size, text, color) \
 	do \
@@ -1787,12 +1794,43 @@ void SaveStateSelectorUI::ShowSlotOSDMessage()
 		Host::OSD_QUICK_DURATION);
 }
 
+// Absolute backbuffer pixels. Keep the label independent of DPI, the
+// performance overlay's position and whether input recording is active.
+float ImGuiManager::DrawFrameIDs()
+{
+	const auto& frame = FrameTiming::Current();
+	if (!GSConfig.OsdShowFrameIDs || !frame.p || !frame.source.v)
+		return 0.0f;
+
+	char text[64];
+	std::snprintf(text, sizeof(text), "V %09llu   P %09llu",
+		static_cast<unsigned long long>(frame.source.v), static_cast<unsigned long long>(frame.p));
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	ImFont* const font = ImGuiManager::GetFixedFont();
+	const float size = std::max(1.0f, std::min({32.0f, std::floor(screen.y / 45.0f),
+		std::floor((screen.x - 24.0f) / static_cast<float>(std::strlen(text)))}));
+	const float width = font->CalcTextSizeA(size, 100000.0f, 0.0f, text).x;
+	ImDrawList* const dl = ImGui::GetForegroundDrawList();
+	dl->AddRectFilled(ImVec2(8, 8), ImVec2(16 + width, 16 + size), IM_COL32(0, 0, 0, 185));
+	for (int y = -1; y <= 1; ++y)
+	{
+		for (int x = -1; x <= 1; ++x)
+		{
+			if (x || y)
+				dl->AddText(font, size, ImVec2(12.0f + x, 12.0f + y), IM_COL32(0, 0, 0, 255), text);
+		}
+	}
+	dl->AddText(font, size, ImVec2(12, 12), IM_COL32(255, 255, 255, 255), text);
+	FrameTiming::MarkLabel();
+	return size + 20.0f;
+}
+
 void ImGuiManager::RenderOverlays()
 {
 	const float scale = ImGuiManager::GetGlobalScale();
 	const float margin = std::ceil(GSConfig.OsdMargin * scale);
 	const float spacing = std::ceil(5.0f * scale);
-	float position_y = margin;
+	float position_y = std::max(margin, DrawFrameIDs());
 
 	DrawIndicatorsOverlay(position_y, scale, margin, spacing);
 	DrawVideoCaptureOverlay(position_y, scale, margin, spacing);

@@ -1415,7 +1415,7 @@ void GSDeviceVK::WaitForCommandBufferCompletion(u32 index)
 	m_completed_fence_counter = now_completed_counter;
 }
 
-void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
+void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain, FrameTiming::Ticket timing)
 {
 	FrameResources& resources = m_frame_resources[m_current_frame];
 
@@ -1523,6 +1523,8 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
 	res = vkQueueSubmit(m_graphics_queue, 1, &submit_info, resources.fence);
 	if (res != VK_SUCCESS)
 	{
+		if (present_swap_chain)
+			FrameTiming::SubmissionFailed(timing, res);
 		LOG_VULKAN_ERROR(res, "vkQueueSubmit failed: ");
 		m_last_submit_failed = true;
 		return;
@@ -1542,7 +1544,9 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
 
 		present_swap_chain->ResetImageAcquireResult();
 
+		const auto before = FrameTiming::Before(timing);
 		res = vkQueuePresentKHR(m_present_queue, &present_info);
+		FrameTiming::After(timing, before, res);
 		if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
 		{
 			// VK_ERROR_OUT_OF_DATE_KHR is not fatal, just means we need to recreate our swap chain.
@@ -2612,6 +2616,7 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
 	// If we're running surfaceless, kick the command buffer so we don't run out of descriptors.
 	if (!m_swap_chain)
 	{
+		FrameTiming::SetSkip(FrameTiming::Reason::NoSurface);
 		ExecuteCommandBuffer(false);
 		return PresentResult::FrameSkipped;
 	}
@@ -2640,6 +2645,7 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
 			Console.Warning("VK: Surface lost, attempting to recreate");
 			if (!m_swap_chain->RecreateSurface(m_window_info))
 			{
+				FrameTiming::SetSkip(FrameTiming::Reason::SurfaceLost);
 				Console.Error("VK: Failed to recreate surface after loss");
 				ExecuteCommandBuffer(false);
 				return PresentResult::FrameSkipped;
@@ -2654,6 +2660,7 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
 		// In this case, just wait until the next frame to try again.
 		if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
 		{
+			FrameTiming::SetSkip(FrameTiming::Reason::AcquireFailed);
 			// Still submit the command buffer, otherwise we'll end up with several frames waiting.
 			ExecuteCommandBuffer(false);
 			return PresentResult::FrameSkipped;
@@ -2680,6 +2687,7 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
 		swap_chain_texture->GetVkFormat(), VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED,
 		VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE), render_area, swap_chain_texture))
 	{
+		FrameTiming::SetSkip(FrameTiming::Reason::RenderPassFailed);
 		return GSDevice::PresentResult::FrameSkipped;
 	}
 
@@ -2699,7 +2707,7 @@ void GSDeviceVK::EndPresent()
 	m_swap_chain->GetCurrentTexture()->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::PresentSrc);
 	g_perfmon.Put(GSPerfMon::RenderPasses, 1);
 
-	SubmitCommandBuffer(m_swap_chain.get());
+	SubmitCommandBuffer(m_swap_chain.get(), FrameTiming::Current());
 	MoveToNextCommandBuffer();
 
 	InvalidateCachedState();
@@ -5029,7 +5037,7 @@ void GSDeviceVK::RenderBlankFrame()
 		cmdbuffer, sctex->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &s_present_clear_color.color, 1, &srr);
 
 	m_swap_chain->GetCurrentTexture()->TransitionToLayout(cmdbuffer, GSTextureVK::Layout::PresentSrc);
-	SubmitCommandBuffer(m_swap_chain.get());
+	SubmitCommandBuffer(m_swap_chain.get(), FrameTiming::Maintenance(FrameTiming::API::Vulkan));
 	ActivateCommandBuffer((m_current_frame + 1) % NUM_COMMAND_BUFFERS);
 }
 

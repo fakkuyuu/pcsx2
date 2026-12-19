@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include "FrameTiming.h"
 #include "GS.h"
 #include "Gif_Unit.h"
 #include "MTGS.h"
@@ -233,8 +234,10 @@ struct RingCmdPacket_Vsync
 
 	// must be 16 byte aligned
 	u32 registers_written;
-	u32 pad[3];
+	u32 source_segment;
+	u64 source_v;
 };
+static_assert(sizeof(RingCmdPacket_Vsync) == 17 * 16);
 
 void MTGS::PostVsyncStart(bool registers_written)
 {
@@ -251,7 +254,12 @@ void MTGS::PostVsyncStart(bool registers_written)
 	remainder[0] = GSCSRr;
 	remainder[1] = GSIMR._u32;
 	(GSRegSIGBLID&)remainder[2] = GSSIGLBLID;
-	remainder[4] = static_cast<u32>(registers_written);
+	// The second quadword can wrap independently of the CSR quadword.
+	u32* const meta = reinterpret_cast<u32*>(&RingBuffer[(s_packet_writepos + 1) & RingBufferMask]);
+	const FrameTiming::ID source = FrameTiming::TakePacket();
+	meta[0] = static_cast<u32>(registers_written);
+	meta[1] = source.segment;
+	std::memcpy(meta + 2, &source.v, sizeof(source.v));
 	s_packet_writepos = (s_packet_writepos + 2) & RingBufferMask;
 
 	SendDataPacket();
@@ -487,6 +495,12 @@ void MTGS::MainLoop()
 
 							MTGS_LOG("(MTGS Packet Read) ringtype=Vsync, field=%u, skip=%s", !!(((u32&)RingBuffer.Regs[0x1000]) & 0x2000) ? 0 : 1, tag.data[1] ? "true" : "false");
 
+							const u32* const meta = reinterpret_cast<const u32*>(&RingBuffer[(local_ReadPos + qsize) & RingBufferMask]);
+							FrameTiming::ID source;
+							source.segment = meta[1];
+							std::memcpy(&source.v, meta + 2, sizeof(source.v));
+							FrameTiming::GSStart(source, meta[0] != 0);
+
 							// Mail in the important GS registers.
 							// This seemingly obtuse system is needed in order to handle cases where the vsync data wraps
 							// around the edge of the ringbuffer.  If not for that I'd just use a struct. >_<
@@ -500,7 +514,7 @@ void MTGS::MainLoop()
 							((GSRegSIGBLID&)RingBuffer.Regs[0x1080]) = (GSRegSIGBLID&)remainder[2];
 
 							// CSR & 0x2000; is the pageflip id.
-							GSvsync((((u32&)RingBuffer.Regs[0x1000]) & 0x2000) ? 0 : 1, remainder[4] != 0);
+							GSvsync((((u32&)RingBuffer.Regs[0x1000]) & 0x2000) ? 0 : 1, meta[0] != 0);
 
 							s_QueuedFrameCount.fetch_sub(1);
 							if (s_VsyncSignalListener.exchange(false))

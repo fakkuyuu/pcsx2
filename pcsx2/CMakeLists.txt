@@ -104,6 +104,7 @@ set(pcsx2Sources
 	MTVU.cpp
 	Patch.cpp
 	Pcsx2Config.cpp
+	FrameTiming.cpp
 	PerformanceMetrics.cpp
 	PrecompiledHeader.cpp
 	R3000A.cpp
@@ -184,6 +185,7 @@ set(pcsx2Headers
 	Memory.h
 	MemoryTypes.h
 	Patch.h
+	FrameTiming.h
 	PerformanceMetrics.h
 	PrecompiledHeader.h
 	R3000A.h
