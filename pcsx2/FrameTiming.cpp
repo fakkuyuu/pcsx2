@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #include "common/RedtapeWindows.h"
 #include "common/FileSystem.h"
+#include "common/Path.h"
 #else
 #include <unistd.h>
 #endif
@@ -297,10 +298,12 @@ std::string Configure(bool logging, const std::string& directory)
 		std::snprintf(name, sizeof(name), "FrameTiming-%04d%02d%02d-%02d%02d%02d-%03d-%u-%llu",
 			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
 			static_cast<int>(ms % 1000), pid, static_cast<unsigned long long>(++s_file_serial));
-		const std::string path = directory + "/" + name + ".csv";
 #ifdef _WIN32
+		// Extended-length Win32 paths do not translate forward slashes.
+		const std::string path = Path::Combine(directory, std::string(name) + ".csv");
 		std::FILE* fp = FileSystem::OpenCFile(path.c_str(), "wbx");
 #else
+		const std::string path = directory + "/" + name + ".csv";
 		std::FILE* fp = std::fopen(path.c_str(), "wbx");
 #endif
 		if (!fp)
