@@ -27,7 +27,14 @@ namespace FrameTiming
 	};
 	enum Flag : uint32_t
 	{
-		Redraw = 1, Blank = 2, Idle = 4, RegistersWritten = 8, SpriteBlit = 16, Label = 32
+		Redraw = 1, Blank = 2, Idle = 4, RegistersWritten = 8, SpriteBlit = 16, Label = 32, Pacing = 64
+	};
+
+	struct PacingNotice
+	{
+		uint64_t p = 0;
+		uint64_t v_step = 0;
+		double interval_ms = 0;
 	};
 
 	struct Ticket
@@ -60,6 +67,7 @@ namespace FrameTiming
 	void Prepare();
 	const Ticket& Current();
 	void MarkLabel();
+	PacingNotice MarkPacing();
 	void Finish();
 	Ticket Maintenance(API api);
 	void SubmissionFailed(const Ticket& ticket, int32_t result);

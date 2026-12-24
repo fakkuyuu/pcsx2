@@ -205,7 +205,7 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 			break;
 	}
 
-	if (FrameTiming::Current().flags & FrameTiming::Label)
+	if (FrameTiming::Current().flags & (FrameTiming::Label | FrameTiming::Pacing))
 		position_y = std::max(position_y, reserved);
 
 #define DRAW_LINE(font, size, text, color) \
@@ -1799,30 +1799,74 @@ void SaveStateSelectorUI::ShowSlotOSDMessage()
 float ImGuiManager::DrawFrameIDs()
 {
 	const auto& frame = FrameTiming::Current();
-	if (!GSConfig.OsdShowFrameIDs || !frame.p || !frame.source.v)
+	if ((!GSConfig.OsdShowFrameIDs && !GSConfig.OsdShowFramePacing) || !frame.p || !frame.source.v)
 		return 0.0f;
 
-	char text[64];
-	std::snprintf(text, sizeof(text), "V %09llu   P %09llu",
-		static_cast<unsigned long long>(frame.source.v), static_cast<unsigned long long>(frame.p));
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	ImFont* const font = ImGuiManager::GetFixedFont();
-	const float size = std::max(1.0f, std::min({32.0f, std::floor(screen.y / 45.0f),
-		std::floor((screen.x - 24.0f) / static_cast<float>(std::strlen(text)))}));
-	const float width = font->CalcTextSizeA(size, 100000.0f, 0.0f, text).x;
 	ImDrawList* const dl = ImGui::GetForegroundDrawList();
-	dl->AddRectFilled(ImVec2(8, 8), ImVec2(16 + width, 16 + size), IM_COL32(0, 0, 0, 185));
-	for (int y = -1; y <= 1; ++y)
+	char text[96];
+	float columns = 25.0f;
+	if (GSConfig.OsdShowFrameIDs)
 	{
-		for (int x = -1; x <= 1; ++x)
-		{
-			if (x || y)
-				dl->AddText(font, size, ImVec2(12.0f + x, 12.0f + y), IM_COL32(0, 0, 0, 255), text);
-		}
+		std::snprintf(text, sizeof(text), "V %09llu   P %09llu",
+			static_cast<unsigned long long>(frame.source.v), static_cast<unsigned long long>(frame.p));
+		columns = static_cast<float>(std::strlen(text));
 	}
-	dl->AddText(font, size, ImVec2(12, 12), IM_COL32(255, 255, 255, 255), text);
-	FrameTiming::MarkLabel();
-	return size + 20.0f;
+	const float size = std::max(1.0f, std::min({32.0f, std::floor(screen.y / 45.0f),
+		std::floor((screen.x - 24.0f) / columns)}));
+	float top = 12.0f;
+	if (GSConfig.OsdShowFrameIDs)
+	{
+		const float width = font->CalcTextSizeA(size, 100000.0f, 0.0f, text).x;
+		dl->AddRectFilled(ImVec2(8, 8), ImVec2(16 + width, 16 + size), IM_COL32(0, 0, 0, 185));
+		for (int y = -1; y <= 1; ++y)
+		{
+			for (int x = -1; x <= 1; ++x)
+			{
+				if (x || y)
+					dl->AddText(font, size, ImVec2(12.0f + x, 12.0f + y), IM_COL32(0, 0, 0, 255), text);
+			}
+		}
+		dl->AddText(font, size, ImVec2(12, 12), IM_COL32(255, 255, 255, 255), text);
+		FrameTiming::MarkLabel();
+		top += size + 8.0f;
+	}
+
+	if (GSConfig.OsdShowFramePacing)
+	{
+		const FrameTiming::PacingNotice notice = FrameTiming::MarkPacing();
+		constexpr int cells = 24;
+		const int active = static_cast<int>((frame.p - 1) % cells);
+		const float pitch = std::max(1.0f, std::floor(size * 0.625f));
+		const float end = 12.0f + cells * pitch;
+		dl->AddRectFilled(ImVec2(8, top - 4), ImVec2(end + 4, top + size + 4), IM_COL32(8, 14, 23, 240));
+		for (int i = 0; i < cells; ++i)
+		{
+			const float x = 12.0f + i * pitch;
+			const auto color = (i == active) ? IM_COL32(45, 244, 255, 255) :
+				((i % 6 == 0) ? IM_COL32(93, 112, 137, 255) : IM_COL32(45, 60, 79, 255));
+			dl->AddRectFilled(ImVec2(x, top), ImVec2(x + std::max(1.0f, pitch - 1), top + size), color);
+		}
+		if (notice.p)
+		{
+			const bool jump = notice.v_step > 1;
+			if (jump)
+				std::snprintf(text, sizeof(text), "V+%llu %.1fms  P %09llu",
+					static_cast<unsigned long long>(notice.v_step), notice.interval_ms, static_cast<unsigned long long>(notice.p));
+			else
+				std::snprintf(text, sizeof(text), "GAP %.1fms  P %09llu",
+					notice.interval_ms, static_cast<unsigned long long>(notice.p));
+			const float width = font->CalcTextSizeA(size, 100000.0f, 0.0f, text).x;
+			const float scale = std::clamp((screen.x - end - 24.0f) / std::max(1.0f, width), 0.1f, 1.0f);
+			const auto bg = jump ? IM_COL32(255, 196, 39, 255) : IM_COL32(193, 24, 42, 255);
+			const auto fg = jump ? IM_COL32(15, 17, 20, 255) : IM_COL32(255, 255, 255, 255);
+			dl->AddRectFilled(ImVec2(end + 4, top - 4), ImVec2(end + 16 + width * scale, top + size + 4), bg);
+			dl->AddText(font, size * scale, ImVec2(end + 10, top + size * (1.0f - scale) * 0.5f), fg, text);
+		}
+		top += size + 8.0f;
+	}
+	return top;
 }
 
 void ImGuiManager::RenderOverlays()

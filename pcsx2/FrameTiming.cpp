@@ -9,6 +9,7 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -77,6 +78,75 @@ namespace
 	// Both backends call Present serially on the GS thread in 3333b2f.
 	static U64 s_p = 0;
 	static thread_local Ticket s_frame;
+
+	// GS thread only. Compare actual API entry times after the call, so the
+	// diagnostic work does not become part of the measured Present duration.
+	struct PacingHistory
+	{
+		Ticket last{};
+		U64 last_start = 0;
+		std::array<U64, 31> intervals{};
+		size_t count = 0;
+		size_t cursor = 0;
+		PacingNotice notice{};
+		U64 notice_start = 0;
+
+		bool Continues(const Ticket& t) const
+		{
+			return last_start && !t.paused && !(t.flags & Redraw) && t.p == last.p + 1 &&
+				t.segment == last.segment && t.source.segment == last.source.segment &&
+				t.api == last.api && t.source.v > last.source.v;
+		}
+
+		PacingNotice Visible(const Ticket& t, U64 now, U64 hz) const
+		{
+			if (notice.p && Continues(t) && now >= notice_start && now - notice_start < hz)
+				return notice;
+			return {};
+		}
+
+		void Observe(const Ticket& t, U64 start, U64 hz)
+		{
+			if (!Continues(t) || start <= last_start)
+			{
+				count = cursor = 0;
+				notice = {};
+			}
+			else
+			{
+				const U64 interval = start - last_start;
+				const U64 step = t.source.v - last.source.v;
+				bool late = false;
+				if (count >= 8)
+				{
+					auto sorted = intervals;
+					auto median = sorted.begin() + count / 2;
+					std::nth_element(sorted.begin(), median, sorted.begin() + count);
+					late = interval > *median + *median / 2;
+				}
+				// A V jump can be intentional. Keep the more informative
+				// single-step timing warning visible if a skip follows it.
+				if ((step == 1 && late) || (step > 1 &&
+					(notice.v_step != 1 || start - notice_start >= hz)))
+				{
+					notice = {t.p, step, static_cast<double>(interval) * 1000.0 / static_cast<double>(hz)};
+					notice_start = start;
+				}
+				intervals[cursor] = interval;
+				cursor = (cursor + 1) % intervals.size();
+				count = std::min(count + 1, intervals.size());
+			}
+			last = t;
+			last_start = (!t.paused && !(t.flags & Redraw) && t.source.v && hz) ? start : 0;
+		}
+	};
+	static thread_local PacingHistory s_pacing;
+
+	U64 PacingFrequency()
+	{
+		static const U64 hz = Frequency();
+		return hz;
+	}
 
 	Ticket MakeTicket(ID id = {})
 	{
@@ -423,6 +493,12 @@ void MarkLabel()
 	s_frame.flags |= Label;
 }
 
+PacingNotice MarkPacing()
+{
+	s_frame.flags |= Pacing;
+	return s_pacing.notice.p ? s_pacing.Visible(s_frame, Counter(), PacingFrequency()) : PacingNotice{};
+}
+
 void Finish()
 {
 	s_frame = {};
@@ -451,14 +527,16 @@ uint64_t Before(const Ticket& ticket)
 {
 	if (ticket.p)
 		s_p = ticket.p;
-	return ticket.session ? Counter() : 0;
+	return (ticket.session || (ticket.flags & Pacing)) ? Counter() : 0;
 }
 
 void After(const Ticket& ticket, uint64_t before, int32_t result)
 {
+	const U64 after = ticket.session ? Counter() : 0;
+	if (ticket.flags & Pacing)
+		s_pacing.Observe(ticket, before, PacingFrequency());
 	if (!ticket.session)
 		return;
-	const U64 after = Counter();
 	const bool image = ticket.reason == Reason::NoPacket || ticket.source.v || (ticket.flags & Redraw);
 	Push({ticket, image ? Event::Present : Event::Maintenance, before, after, result});
 }

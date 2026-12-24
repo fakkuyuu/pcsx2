@@ -746,6 +746,7 @@ Pcsx2Config::GSOptions::GSOptions()
 	OsdShowVideoCapture = true;
 	OsdShowInputRec = true;
 	OsdShowFrameIDs = false;
+	OsdShowFramePacing = false;
 	LogFrameTiming = false;
 	OsdShowTextureReplacements = false;
 
@@ -993,6 +994,7 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapBitBool(OsdShowVideoCapture);
 	SettingsWrapBitBool(OsdShowInputRec);
 	SettingsWrapBitBool(OsdShowFrameIDs);
+	SettingsWrapBitBool(OsdShowFramePacing);
 	SettingsWrapBitBool(LogFrameTiming);
 	SettingsWrapBitBool(OsdShowTextureReplacements);
 	SettingsWrapBitBool(OsdBoldText);

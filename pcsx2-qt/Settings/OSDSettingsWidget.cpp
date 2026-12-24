@@ -73,6 +73,7 @@ OSDSettingsWidget::OSDSettingsWidget(SettingsWindow* settings_dialog, QWidget* p
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showInputs, "EmuCore/GS", "OsdShowInputs", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showVideoCapture, "EmuCore/GS", "OsdShowVideoCapture", true);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showFrameIDs, "EmuCore/GS", "OsdShowFrameIDs", false);
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showFramePacing, "EmuCore/GS", "OsdShowFramePacing", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.logFrameTiming, "EmuCore/GS", "LogFrameTiming", false);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showInputRec, "EmuCore/GS", "OsdShowInputRec", true);
 	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.showTextureReplacements, "EmuCore/GS", "OsdShowTextureReplacements", false);
@@ -161,6 +162,9 @@ OSDSettingsWidget::OSDSettingsWidget(SettingsWindow* settings_dialog, QWidget* p
 
 	dialog()->registerWidgetHelp(m_ui.showFrameIDs, tr("Show Frame IDs"), tr("Unchecked"),
 		tr("Draws the emulated VSync number and the presentation attempt on the game image (Direct3D 11 and Vulkan)."));
+
+	dialog()->registerWidgetHelp(m_ui.showFramePacing, tr("Show Frame Pacing"), tr("Unchecked"),
+		tr("Moves one cell per Present. Red shows a long interval and amber shows a jump in V. Works without CSV logging."));
 
 	dialog()->registerWidgetHelp(m_ui.logFrameTiming, tr("Log Frame Timing to CSV"), tr("Unchecked"),
 		tr("Writes frame events to a new CSV in the logs folder. Works independently of the on-screen IDs."));
@@ -290,6 +294,7 @@ void OSDSettingsWidget::setAllCheckboxes(bool checked)
 		m_ui.showPatches,
 		m_ui.showInputs,
 		m_ui.showFrameIDs,
+		m_ui.showFramePacing,
 		m_ui.showTextureReplacements};
 
 	for (QCheckBox* checkbox : checkboxes)

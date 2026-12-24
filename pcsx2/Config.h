@@ -845,7 +845,8 @@ struct Pcsx2Config
 					OrganizeSnapshotsByGame : 1,
 					OrganizeVideoCaptureByGame : 1,
 					OsdShowFrameIDs : 1,
-					LogFrameTiming : 1;
+					LogFrameTiming : 1,
+					OsdShowFramePacing : 1;
 			};
 		};
 

@@ -14,11 +14,11 @@ for file in ("pcsx2.vcxproj", "pcsx2.vcxproj.filters"):
     root = ET.parse(p / file)
     assert sum(x.get("Include", "").startswith("FrameTiming.") for x in root.iter()) == 2
 ui = ET.parse(base / "pcsx2-qt/Settings/OSDSettingsWidget.ui")
-for key in ("showFrameIDs", "logFrameTiming"):
+for key in ("showFrameIDs", "showFramePacing", "logFrameTiming"):
     assert sum(x.get("name") == key for x in ui.iter("widget")) == 1
     assert "m_ui." + key in (base / "pcsx2-qt/Settings/OSDSettingsWidget.cpp").read_text(encoding="utf8")
 config = (p / "Pcsx2Config.cpp").read_text(encoding="utf8")
-for key in ("OsdShowFrameIDs", "LogFrameTiming"):
+for key in ("OsdShowFrameIDs", "OsdShowFramePacing", "LogFrameTiming"):
     assert key + " = false;" in config and "SettingsWrapBitBool(" + key + ");" in config
 
 def part(path, start, end):
@@ -44,20 +44,25 @@ struct ImVec2 {float x,y; ImVec2(float a,float b):x(a),y(b){} };
 struct ImFont {
     ImVec2 CalcTextSizeA(float size,float,float,const char* txt) {return {size*0.62f*strlen(txt),size};}
 };
-static std::string label;
+static std::string label, alert;
+static int marker_x=-1, marker_y=-1;
+#define IM_COL32(r,g,b,a) (((r) << 16u) | ((g) << 8u) | (b))
 struct ImDrawList {
     void AddText(ImFont*,float size,ImVec2 xy,unsigned color,const char* t) {
-        if (color == 255) {label=t; assert(size==24 && xy.x==12 && xy.y==12);}
+        if (xy.x>30) {alert=t; assert(size>0 && size<=24);}
+        else if(color==0xffffff) {label=t; assert(size==24 && xy.x==12 && xy.y==12);}
     }
-    void AddRectFilled(ImVec2,ImVec2,unsigned) {}
+    void AddRectFilled(ImVec2 xy,ImVec2 end,unsigned color) {
+        assert(xy.x>=0 && xy.y>=0 && end.x<=1920 && end.y<=76);
+        if(color==IM_COL32(45,244,255,255)){marker_x=int(xy.x); marker_y=int(xy.y);}
+    }
 };
-#define IM_COL32(r,g,b,a) (r)
 namespace ImGui {
 struct IO {ImVec2 DisplaySize{1920,1080};};
 IO GetIO(){return {};}
 ImDrawList* GetForegroundDrawList() {static ImDrawList dl; return &dl;}
 }
-struct { bool OsdShowFrameIDs=false; } GSConfig;
+struct { bool OsdShowFrameIDs=false, OsdShowFramePacing=false; } GSConfig;
 namespace ImGuiManager {
 ImFont* GetFixedFont() {static ImFont font; return &font;}
 float DrawFrameIDs();
@@ -96,6 +101,64 @@ void draw(API api, bool show, const std::string& expected, bool submit_ok=true) 
     else vk(Current());
     Finish();
 }
+void test_pacing() {
+    constexpr U64 hz=10000000;
+    for (U64 cycle : {166667ULL,166833ULL,200000ULL,333667ULL}) {
+        PacingHistory h{};
+        Ticket t{};
+        t.flags=Pacing; t.api=API::DX11; t.segment=t.source.segment=3;
+        U64 now=1;
+        auto next=[&](U64 gap, U64 step=1) {
+            now+=gap; ++t.p; t.source.v+=step;
+            h.Observe(t,now,hz);
+        };
+        for(int j=0;j<40;++j) next(cycle+j%3);
+        assert(!h.notice.p);
+        next(cycle*2);
+        const U64 delayed=t.p;
+        assert(h.notice.p==delayed && h.notice.v_step==1);
+        auto pending=t; ++pending.p; ++pending.source.v;
+        assert(h.Visible(pending,now+hz-1,hz).p==delayed);
+        assert(!h.Visible(pending,now+hz,hz).p);
+        next(cycle,2); // a skip does not immediately replace the held GAP
+        assert(h.notice.p==delayed);
+        for(int j=0;j<63;++j) next(cycle);
+        next(cycle*2,2);
+        assert(h.notice.v_step==2 && h.notice.p==t.p);
+        ++t.segment; next(hz*5);
+        assert(!h.notice.p && h.count==0);
+        t.flags|=Redraw; next(hz,0); t.flags=Pacing; next(hz);
+        assert(!h.notice.p && h.count==0);
+        t.paused=true; next(hz); t.paused=false; next(hz);
+        assert(!h.notice.p && h.count==0);
+        ++t.p; next(hz);
+        assert(!h.notice.p && h.count==0);
+        t.api=API::Vulkan; next(hz);
+        assert(!h.notice.p && h.count==0);
+    }
+    GSConfig.OsdShowFramePacing=true;
+    const auto saved_p=s_p;
+    for (U64 i=1;i<=25;i++) {
+        GSStart({i,1},true); SetAPI(API::DX11); Prepare();
+        GSConfig.OsdShowFrameIDs=(i==25);
+        if(i==24 || i==25) {
+            s_pacing.notice={i-1,i-23,48.214};
+            s_pacing.notice_start=Counter();
+        }
+        marker_x=-1; alert.clear(); label.clear();
+        const auto reserved=ImGuiManager::DrawFrameIDs();
+        assert(reserved==(i==25?76:44));
+        assert(marker_x==12+15*int((i-1)%24) && marker_y==(i==25?44:12));
+        assert((Current().flags & Pacing) && bool(Current().flags & Label)==(i==25));
+        if(i==24) assert(alert=="GAP 48.2ms  P 000000023" && label.empty());
+        if(i==25) assert(alert=="V+2 48.2ms  P 000000024" && label=="V 000000025   P 000000025");
+        assert(!Current().session); dx(); assert(s_pacing.last_start); Finish();
+    }
+    assert(!s_worker.joinable());
+    GSConfig.OsdShowFramePacing=false;
+    GSConfig.OsdShowFrameIDs=false;
+    s_p=saved_p; s_pacing={};
+}
 int main() {
     for (U64 hz: {10000000ULL, 3579545ULL, 24000000ULL, 1000000000ULL})
         for(U64 ticks: {1ULL, 99999999ULL, 9832143345321ULL, 45199345123872ULL})
@@ -103,6 +166,7 @@ int main() {
     StartVM();
     Configure(false,".");
     Mark(Event::Resume);
+    test_pacing();
     VSync(Mode::Normal);pack(1,true);unpack(1);Image(false,false,false);
     draw(API::DX11,false,"");
     VSync(Mode::Normal);pack(2,true);unpack(2);Image(false,false,false);
